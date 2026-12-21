@@ -1,0 +1,51 @@
+name: Binance Spot Trial Bot
+
+on:
+  schedule:
+    # Jalankan setiap jam pada menit ke-2 (setelah candle 1h tutup)
+    - cron: "2 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run bot once (Testnet)
+        env:
+          TRADING_MODE: testnet
+          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SYMBOL: BTC/USDT
+          TIMEFRAME: 1h
+          ORDER_SIZE_USDT: "50"
+          USE_TREND_FILTER: "true"
+        run: python bot.py --once
+
+      - name: Save state and trading journal
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json journal.csv 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update bot state and trading journal [skip ci]"
+            git push
+          else
+            echo "No state or journal changes to commit."
+          fi
