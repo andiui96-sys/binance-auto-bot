@@ -273,6 +273,14 @@ def run_cycle(exchange: ccxt.Exchange, cfg: BotConfig, state: dict, logger: logg
             msg = f"BUY {cfg.symbol} qty={filled_qty} @ {fill_price:.2f} ({cfg.mode_label})"
             logger.info(msg)
             send_telegram(cfg, msg, logger)
+        elif cfg.telegram_heartbeat:
+            rsi_str = f"{latest_rsi:.2f}" if latest_rsi is not None else "N/A"
+            hb_msg = (
+                f"[HEARTBEAT - {cfg.mode_label}] {cfg.symbol}\n"
+                f"Price: {current_price:.2f} | RSI: {rsi_str}\n"
+                f"Status: WAIT\n{reason}"
+            )
+            send_telegram(cfg, hb_msg, logger)
     else:
         pos = PositionState(**pos_data)
         should_sell, reason, updated_pos = evaluate_exit(
@@ -333,6 +341,14 @@ def run_cycle(exchange: ccxt.Exchange, cfg: BotConfig, state: dict, logger: logg
             )
             logger.info(msg)
             send_telegram(cfg, msg, logger)
+        elif cfg.telegram_heartbeat:
+            rsi_str = f"{latest_rsi:.2f}" if latest_rsi is not None else "N/A"
+            hb_msg = (
+                f"[HEARTBEAT - {cfg.mode_label}] {cfg.symbol}\n"
+                f"Price: {current_price:.2f} | RSI: {rsi_str}\n"
+                f"Status: HOLD\n{reason}"
+            )
+            send_telegram(cfg, hb_msg, logger)
 
     return state
 

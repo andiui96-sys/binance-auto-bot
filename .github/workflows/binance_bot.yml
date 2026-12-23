@@ -36,6 +36,7 @@ jobs:
           USE_TREND_FILTER: "true"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_HEARTBEAT: "true"
         run: python bot.py --once
 
       - name: Save state, signal log, and trading journal

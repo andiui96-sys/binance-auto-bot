@@ -31,6 +31,7 @@ class BotConfig:
     poll_interval_seconds: int
     telegram_bot_token: str
     telegram_chat_id: str
+    telegram_heartbeat: bool
 
     @property
     def is_paper(self) -> bool:
@@ -75,4 +76,5 @@ def load_config() -> BotConfig:
         poll_interval_seconds=int(os.getenv("POLL_INTERVAL_SECONDS", "60")),
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
+        telegram_heartbeat=os.getenv("TELEGRAM_HEARTBEAT", "false").strip().lower() == "true",
     )
