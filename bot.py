@@ -19,6 +19,7 @@ from strategy import PositionState, evaluate_entry, evaluate_exit
 BASE_DIR = Path(__file__).resolve().parent
 STATE_FILE = BASE_DIR / "state.json"
 JOURNAL_FILE = BASE_DIR / "journal.csv"
+SIGNALS_FILE = BASE_DIR / "signals.csv"
 LOG_DIR = BASE_DIR / "logs"
 
 
@@ -51,7 +52,15 @@ def send_telegram(cfg: BotConfig, message: str, logger: logging.Logger) -> None:
         logger.warning("Failed to send Telegram notification: %s", exc)
 
 
-def create_exchange(cfg: BotConfig) -> ccxt.binance:
+def create_exchange(cfg: BotConfig) -> ccxt.Exchange:
+    if cfg.is_paper:
+        exchange_cls = getattr(ccxt, cfg.paper_exchange, None)
+        if exchange_cls is None:
+            raise ValueError(f"Unsupported PAPER_EXCHANGE: {cfg.paper_exchange}")
+        exchange = exchange_cls({"enableRateLimit": True})
+        exchange.load_markets()
+        return exchange
+
     if not cfg.api_key or not cfg.api_secret or cfg.api_key == "your_api_key_here":
         raise ValueError("BINANCE_API_KEY and BINANCE_API_SECRET must be configured in .env")
 
@@ -130,14 +139,60 @@ def append_journal(
         )
 
 
-def fetch_ohlcv_df(exchange: ccxt.binance, symbol: str, timeframe: str, limit: int = 250) -> pd.DataFrame:
+def append_signal_log(
+    symbol: str,
+    current_price: float,
+    close_price: Optional[float],
+    rsi: Optional[float],
+    bb_lower: Optional[float],
+    ema_trend: Optional[float],
+    action: str,
+    reason: str,
+    mode: str,
+) -> None:
+    """Record every hourly check so strategy behavior can be audited over time."""
+    file_exists = SIGNALS_FILE.exists()
+    with SIGNALS_FILE.open("a", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if not file_exists:
+            writer.writerow(
+                [
+                    "timestamp_utc",
+                    "symbol",
+                    "price",
+                    "close",
+                    "rsi",
+                    "bb_lower",
+                    "ema_trend",
+                    "action",
+                    "reason",
+                    "mode",
+                ]
+            )
+        writer.writerow(
+            [
+                datetime.now(timezone.utc).isoformat(),
+                symbol,
+                f"{current_price:.2f}",
+                f"{close_price:.2f}" if close_price is not None else "",
+                f"{rsi:.2f}" if rsi is not None else "",
+                f"{bb_lower:.2f}" if bb_lower is not None else "",
+                f"{ema_trend:.2f}" if ema_trend is not None else "",
+                action,
+                reason,
+                mode,
+            ]
+        )
+
+
+def fetch_ohlcv_df(exchange: ccxt.Exchange, symbol: str, timeframe: str, limit: int = 250) -> pd.DataFrame:
     raw = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
     df = pd.DataFrame(raw, columns=["timestamp", "open", "high", "low", "close", "volume"])
     df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
     return df
 
 
-def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: logging.Logger) -> dict:
+def run_cycle(exchange: ccxt.Exchange, cfg: BotConfig, state: dict, logger: logging.Logger) -> dict:
     if state["daily_pnl_usdt"] <= -cfg.max_daily_loss_usdt:
         logger.warning(
             "Daily loss limit reached (%.2f USDT <= -%.2f USDT). Kill switch active.",
@@ -157,7 +212,11 @@ def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: loggi
 
     ticker = exchange.fetch_ticker(cfg.symbol)
     current_price = float(ticker["last"])
-    latest_rsi = float(df.iloc[-2]["rsi"]) if not pd.isna(df.iloc[-2]["rsi"]) else None
+    closed_candle = df.iloc[-2]
+    close_price = float(closed_candle["close"]) if not pd.isna(closed_candle["close"]) else None
+    latest_rsi = float(closed_candle["rsi"]) if not pd.isna(closed_candle["rsi"]) else None
+    bb_lower = float(closed_candle["bb_lower"]) if not pd.isna(closed_candle["bb_lower"]) else None
+    ema_trend = float(closed_candle["ema_trend"]) if not pd.isna(closed_candle["ema_trend"]) else None
 
     pos_data: Optional[dict] = state.get("position")
 
@@ -168,12 +227,28 @@ def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: loggi
             use_trend_filter=cfg.use_trend_filter,
         )
         logger.info("[%s | Price=%.2f] %s", cfg.symbol, current_price, reason)
+        append_signal_log(
+            symbol=cfg.symbol,
+            current_price=current_price,
+            close_price=close_price,
+            rsi=latest_rsi,
+            bb_lower=bb_lower,
+            ema_trend=ema_trend,
+            action="BUY" if should_buy else "WAIT",
+            reason=reason,
+            mode=cfg.mode_label,
+        )
         if should_buy:
             raw_qty = cfg.order_size_usdt / current_price
-            qty = float(exchange.amount_to_precision(cfg.symbol, raw_qty))
-            order = exchange.create_market_buy_order(cfg.symbol, qty)
-            fill_price = float(order.get("average") or order.get("price") or current_price)
-            filled_qty = float(order.get("filled") or qty)
+            if cfg.is_paper:
+                qty = round(raw_qty, 8)
+                fill_price = current_price
+                filled_qty = qty
+            else:
+                qty = float(exchange.amount_to_precision(cfg.symbol, raw_qty))
+                order = exchange.create_market_buy_order(cfg.symbol, qty)
+                fill_price = float(order.get("average") or order.get("price") or current_price)
+                filled_qty = float(order.get("filled") or qty)
             pos = PositionState(
                 symbol=cfg.symbol,
                 entry_price=fill_price,
@@ -193,9 +268,9 @@ def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: loggi
                 pnl_usdt=None,
                 pnl_pct=None,
                 reason=reason,
-                mode="TESTNET" if cfg.is_testnet else "LIVE",
+                mode=cfg.mode_label,
             )
-            msg = f"BUY {cfg.symbol} qty={filled_qty} @ {fill_price:.2f} ({'TESTNET' if cfg.is_testnet else 'LIVE'})"
+            msg = f"BUY {cfg.symbol} qty={filled_qty} @ {fill_price:.2f} ({cfg.mode_label})"
             logger.info(msg)
             send_telegram(cfg, msg, logger)
     else:
@@ -212,13 +287,32 @@ def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: loggi
         state["position"] = updated_pos.__dict__
         save_state(state)
         logger.info("[%s | Price=%.2f] %s", cfg.symbol, current_price, reason)
+        append_signal_log(
+            symbol=cfg.symbol,
+            current_price=current_price,
+            close_price=close_price,
+            rsi=latest_rsi,
+            bb_lower=bb_lower,
+            ema_trend=ema_trend,
+            action="SELL" if should_sell else "HOLD",
+            reason=reason,
+            mode=cfg.mode_label,
+        )
 
         if should_sell:
-            qty = float(exchange.amount_to_precision(cfg.symbol, updated_pos.quantity))
-            order = exchange.create_market_sell_order(cfg.symbol, qty)
-            exit_price = float(order.get("average") or order.get("price") or current_price)
-            pnl_usdt = (exit_price - updated_pos.entry_price) * qty
-            pnl_pct = (exit_price - updated_pos.entry_price) / updated_pos.entry_price
+            if cfg.is_paper:
+                qty = updated_pos.quantity
+                exit_price = current_price
+                entry_fee = updated_pos.entry_price * qty * cfg.paper_fee_pct
+                exit_fee = exit_price * qty * cfg.paper_fee_pct
+                pnl_usdt = (exit_price - updated_pos.entry_price) * qty - entry_fee - exit_fee
+                pnl_pct = pnl_usdt / (updated_pos.entry_price * qty)
+            else:
+                qty = float(exchange.amount_to_precision(cfg.symbol, updated_pos.quantity))
+                order = exchange.create_market_sell_order(cfg.symbol, qty)
+                exit_price = float(order.get("average") or order.get("price") or current_price)
+                pnl_usdt = (exit_price - updated_pos.entry_price) * qty
+                pnl_pct = (exit_price - updated_pos.entry_price) / updated_pos.entry_price
             state["daily_pnl_usdt"] += pnl_usdt
             state["position"] = None
             save_state(state)
@@ -231,11 +325,11 @@ def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: loggi
                 pnl_usdt=pnl_usdt,
                 pnl_pct=pnl_pct,
                 reason=reason,
-                mode="TESTNET" if cfg.is_testnet else "LIVE",
+                mode=cfg.mode_label,
             )
             msg = (
                 f"SELL {cfg.symbol} qty={qty} @ {exit_price:.2f} | "
-                f"PnL={pnl_usdt:+.2f} USDT | Reason: {reason}"
+                f"PnL={pnl_usdt:+.2f} USDT ({pnl_pct * 100:+.2f}%) | Reason: {reason} ({cfg.mode_label})"
             )
             logger.info(msg)
             send_telegram(cfg, msg, logger)
@@ -244,7 +338,7 @@ def run_cycle(exchange: ccxt.binance, cfg: BotConfig, state: dict, logger: loggi
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Binance Spot Filtered Mean Reversion Bot")
+    parser = argparse.ArgumentParser(description="Binance Spot / Paper Filtered Mean Reversion Bot")
     parser.add_argument("--once", action="store_true", help="Run a single check cycle and exit")
     args = parser.parse_args()
 
@@ -252,7 +346,7 @@ def main() -> None:
     cfg = load_config()
     logger.info(
         "Starting bot | mode=%s | symbol=%s | timeframe=%s | size=%.2f USDT",
-        "TESTNET" if cfg.is_testnet else "LIVE",
+        cfg.mode_label,
         cfg.symbol,
         cfg.timeframe,
         cfg.order_size_usdt,

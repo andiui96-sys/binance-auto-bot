@@ -10,6 +10,8 @@ class BotConfig:
     """Configuration for the Binance Spot Filtered Mean Reversion bot."""
 
     trading_mode: str
+    paper_exchange: str
+    paper_fee_pct: float
     api_key: str
     api_secret: str
     symbol: str
@@ -31,14 +33,29 @@ class BotConfig:
     telegram_chat_id: str
 
     @property
+    def is_paper(self) -> bool:
+        return self.trading_mode.lower() == "paper"
+
+    @property
     def is_testnet(self) -> bool:
-        return self.trading_mode.lower() != "live"
+        return self.trading_mode.lower() == "testnet"
+
+    @property
+    def mode_label(self) -> str:
+        mode = self.trading_mode.lower()
+        if mode == "live":
+            return "LIVE"
+        if mode == "paper":
+            return "PAPER"
+        return "TESTNET"
 
 
 def load_config() -> BotConfig:
     """Load bot configuration from environment variables with safe defaults."""
     return BotConfig(
         trading_mode=os.getenv("TRADING_MODE", "testnet").strip(),
+        paper_exchange=os.getenv("PAPER_EXCHANGE", "kraken").strip().lower(),
+        paper_fee_pct=float(os.getenv("PAPER_FEE_PCT", "0.00075")),
         api_key=os.getenv("BINANCE_API_KEY", "").strip(),
         api_secret=os.getenv("BINANCE_API_SECRET", "").strip(),
         symbol=os.getenv("SYMBOL", "BTC/USDT").strip(),
