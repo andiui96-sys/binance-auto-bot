@@ -1,2 +1,3 @@
 timestamp_utc,symbol,price,close,rsi,bb_lower,ema_trend,action,reason,mode
 2026-12-28T03:02:34.072019+00:00,BTC/USD,48554.30,48481.00,28.62,48781.83,48145.47,BUY,"BUY signal: RSI=28.62 <= 32.0, close=48481.00 <= BB_lower=48781.83",PAPER
+2026-12-28T04:02:50.290757+00:00,BTC/USD,48500.50,48556.30,30.90,48610.51,48123.85,HOLD,"Holding (PnL -0.11%, trailing=False)",PAPER
