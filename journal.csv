@@ -1,0 +1,2 @@
+timestamp_utc,symbol,side,entry_price,exit_price,quantity,pnl_usdt,pnl_pct,reason,mode
+2026-12-28T03:02:34.072219+00:00,BTC/USD,BUY,48554.3000,,0.00102977,,,"BUY signal: RSI=28.62 <= 32.0, close=48481.00 <= BB_lower=48781.83",PAPER
