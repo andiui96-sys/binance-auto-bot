@@ -1,11 +1,11 @@
 {
-  "daily_date": "2026-12-28",
+  "daily_date": "2026-12-29",
   "daily_pnl_usdt": 0.0,
   "position": {
     "symbol": "BTC/USD",
     "entry_price": 48554.3,
     "quantity": 0.00102977,
-    "highest_price": 48625.4,
+    "highest_price": 49101.1,
     "trailing_active": false,
     "entry_time": "2026-12-28T03:02:34.072090+00:00"
   }
