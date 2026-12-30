@@ -5,8 +5,8 @@
     "symbol": "BTC/USD",
     "entry_price": 48554.3,
     "quantity": 0.00102977,
-    "highest_price": 49101.1,
-    "trailing_active": false,
+    "highest_price": 49649.8,
+    "trailing_active": true,
     "entry_time": "2026-12-28T03:02:34.072090+00:00"
   }
 }
